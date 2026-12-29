@@ -134,6 +134,29 @@ static NSString *ql_txm_set_allows_invalid(pid_t pid, bool enable) {
     return ql_txm_set_allows_invalid_for_proc(ql_proc_for_pid(pid), label, enable);
 }
 
+static NSString *ql_remote_cstr(uint64_t ptr) {
+    if (!ptr) return @"(null)";
+    char buf[512] = {0};
+    if (!remote_read_string(ptr, buf, sizeof(buf))) return @"(unreadable)";
+    return [NSString stringWithUTF8String:buf] ?: @"(bad utf8)";
+}
+
+static NSString *ql_remote_dlopen(NSString *path, uint32_t flags) {
+    if (![path isKindOfClass:NSString.class] || path.length == 0) return @"dlopen: bad path";
+    uint64_t p = r_alloc_str(path.UTF8String);
+    if (!p) return @"dlopen: remote alloc failed";
+    uint64_t h = r_dlsym_call(R_TIMEOUT, "dlopen", p, flags, 0, 0, 0, 0, 0, 0);
+    bool ok = r_last_call_ok();
+    r_free(p);
+    if (h) {
+        return [NSString stringWithFormat:@"dlopen ok handle=0x%llx call_ok=%d path=%@",
+                (unsigned long long)h, ok ? 1 : 0, path];
+    }
+    uint64_t err = r_dlsym_call(R_TIMEOUT, "dlerror", 0, 0, 0, 0, 0, 0, 0, 0);
+    return [NSString stringWithFormat:@"dlopen FAILED handle=0x%llx call_ok=%d err=%@ path=%@",
+            (unsigned long long)h, ok ? 1 : 0, ql_remote_cstr(err), path];
+}
+
 static NSString *ql_txm_set_allows_invalid_named(const char *name, bool enable) {
     char label[64];
     snprintf(label, sizeof(label), "%s", name ?: "(null)");
@@ -879,6 +902,14 @@ bool quickloader_run_js_string(NSString *jsCode) {
             if (!quickloader_generation_is_active(runGeneration)) return @"";
             NSString *result = ql_txm_set_allows_invalid_named(name.UTF8String,
                                                                [enableValue toBool]);
+            log_user("[JS] %s\n", result.UTF8String);
+            return result;
+        };
+
+        context[@"r_dlopen"] = ^NSString*(NSString *path, JSValue *flagsValue) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"";
+            uint32_t flags = flagsValue ? (uint32_t)[flagsValue toUInt32] : 2;
+            NSString *result = ql_remote_dlopen(path, flags);
             log_user("[JS] %s\n", result.UTF8String);
             return result;
         };
