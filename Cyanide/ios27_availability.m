@@ -42,7 +42,6 @@ NSString *ios27_unavailable_key(NSString *enabledKey)
             kSettingsLiveWPEnabled:          kLive,
             kSettingsStageStripEnabled:      kLive,
             kSettingsFastLockXLiteEnabled:   kLive,
-            kSettingsQuickLoaderEnabled:     kLive,
             kSettingsRepoTweaksEnabled:      kLive,
             kSettingsPowercuffEnabled:          kProcess,   // thermalmonitord
             kSettingsCarPlayWithoutSiriEnabled: kProcess,   // CarPlay
