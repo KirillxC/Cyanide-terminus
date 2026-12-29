@@ -944,6 +944,21 @@ bool quickloader_run_js_string(NSString *jsCode) {
             return @"ok";
         };
 
+        context[@"fs_write"] = ^NSString*(NSString *path, NSString *text) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"inactive";
+            if (![path isKindOfClass:NSString.class] || ![text isKindOfClass:NSString.class] ||
+                path.length == 0) return @"bad args";
+            NSError *err = nil;
+            [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                                      withIntermediateDirectories:YES
+                                                       attributes:nil
+                                                            error:nil];
+            if (![text writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err]) {
+                return [NSString stringWithFormat:@"write failed: %@", err.localizedDescription ?: @"?"];
+            }
+            return @"ok";
+        };
+
         log_user("[JS Engine] Executing user script...\n");
         [context evaluateScript:jsCode];
         if (context.exception) {
