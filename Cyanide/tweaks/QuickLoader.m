@@ -8,6 +8,7 @@
 #import "RepoTweaks.h"
 #import "remote_objc.h"
 #import "../TaskRop/RemoteCall.h"
+#import "../kexploit/terminus_backend.h"
 #import "../utils/file.h"
 #import "../SettingsViewController.h"
 #import <stdio.h>
@@ -36,6 +37,77 @@ static uint64_t js_to_uint64(JSValue *val) {
 
 static NSString* uint64_to_js(uint64_t val) {
     return [NSString stringWithFormat:@"0x%llx", val];
+}
+
+// ==========================================
+// 1b: Kernel R/W bridge for local JS experiments
+// ==========================================
+
+static bool ql_is_kernel_ptr(uint64_t value) {
+    return value >= 0xffff000000000000ULL;
+}
+
+static bool ql_kread(uint64_t address, void *output, size_t size) {
+    if (!ql_is_kernel_ptr(address)) return false;
+    return terminus_backend_read(address, output, size) == 0;
+}
+
+static uint64_t ql_kread64(uint64_t address) {
+    uint64_t value = 0;
+    if (!ql_kread(address, &value, sizeof(value))) return 0;
+    return value;
+}
+
+static uint64_t ql_find_proc_by_pid(pid_t pid) {
+    uint64_t allproc = terminus_backend_allproc();
+    uint64_t proc = allproc ? ql_kread64(allproc) : 0;
+    for (int i = 0; ql_is_kernel_ptr(proc) && i < 4096; i++) {
+        uint32_t found = 0;
+        if (!ql_kread(proc + 0x60, &found, sizeof(found))) return 0;
+        if (found == (uint32_t)pid) return proc;
+        uint64_t next = ql_kread64(proc);
+        if (!ql_is_kernel_ptr(next) || next == proc) break;
+        proc = next;
+    }
+    return 0;
+}
+
+static NSString *ql_txm_set_allows_invalid(pid_t pid, bool enable) {
+    uint64_t proc = ql_find_proc_by_pid(pid);
+    if (!ql_is_kernel_ptr(proc)) {
+        return [NSString stringWithFormat:@"txm: pid=%d proc=0x0 (not found)", pid];
+    }
+    uint64_t task = proc + 0x768;
+    uint64_t map = ql_kread64(task + 0x28);
+    uint64_t pmap = ql_is_kernel_ptr(map) ? ql_kread64(map + 0x58) : 0;
+    uint64_t txm = ql_is_kernel_ptr(pmap) ? ql_kread64(pmap + 0x88) : 0;
+    if (!ql_is_kernel_ptr(map) || !ql_is_kernel_ptr(pmap) || !ql_is_kernel_ptr(txm)) {
+        return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx (bad chain)",
+                pid, (unsigned long long)proc, (unsigned long long)map,
+                (unsigned long long)pmap, (unsigned long long)txm];
+    }
+    uint8_t before = 0;
+    if (!ql_kread(txm + 0x30, &before, 1)) {
+        return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx read failed",
+                pid, (unsigned long long)proc, (unsigned long long)task,
+                (unsigned long long)map, (unsigned long long)pmap,
+                (unsigned long long)txm];
+    }
+    uint8_t after = before;
+    if (enable && before != 1) {
+        uint8_t one = 1;
+        if (terminus_backend_write(txm + 0x30, &one, 1) != 0 ||
+            !ql_kread(txm + 0x30, &after, 1)) {
+            return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx before=%u write failed",
+                    pid, (unsigned long long)proc, (unsigned long long)task,
+                    (unsigned long long)map, (unsigned long long)pmap,
+                    (unsigned long long)txm, before];
+        }
+    }
+    return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx before=%u after=%u",
+            pid, (unsigned long long)proc, (unsigned long long)task,
+            (unsigned long long)map, (unsigned long long)pmap,
+            (unsigned long long)txm, before, after];
 }
 
 static NSMutableDictionary *quickloader_string_values_dictionary(id raw) {
@@ -741,6 +813,36 @@ bool quickloader_run_js_string(NSString *jsCode) {
             if (!str) return uint64_to_js(0);
             uint64_t ptr = r_nsstr_retained([str UTF8String]);
             return uint64_to_js(ptr);
+        };
+
+        context[@"krw_ready"] = ^NSNumber*(void) {
+            if (!quickloader_generation_is_active(runGeneration)) return @(NO);
+            return @(terminus_backend_is_ready());
+        };
+
+        context[@"krw_read64"] = ^NSString*(JSValue *addressValue) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"";
+            uint64_t address = js_to_uint64(addressValue);
+            if (!ql_is_kernel_ptr(address)) return @"";
+            uint64_t value = 0;
+            if (!ql_kread(address, &value, sizeof(value))) return @"";
+            return uint64_to_js(value);
+        };
+
+        context[@"krw_write8"] = ^NSNumber*(JSValue *addressValue, JSValue *byteValue) {
+            if (!quickloader_generation_is_active(runGeneration)) return @(NO);
+            uint64_t address = js_to_uint64(addressValue);
+            if (!ql_is_kernel_ptr(address)) return @(NO);
+            uint8_t byte = (uint8_t)[byteValue toUInt32];
+            return @(terminus_backend_write(address, &byte, sizeof(byte)) == 0);
+        };
+
+        context[@"txm_set_allows_invalid"] = ^NSString*(JSValue *pidValue, JSValue *enableValue) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"";
+            NSString *result = ql_txm_set_allows_invalid((pid_t)[pidValue toInt32],
+                                                         [enableValue toBool]);
+            log_user("[JS] %s\n", result.UTF8String);
+            return result;
         };
 
         log_user("[JS Engine] Executing user script...\n");
