@@ -21,6 +21,8 @@
 
 
 extern uint64_t r_nsstr_retained(const char *str);
+extern int escape_sbx_demo3(void);
+extern int check_sandbox_var_rw(void);
 
 static NSString * const kQuickLoaderHideHomeBarMaterialKitAssets =
     @"/System/Library/PrivateFrameworks/MaterialKit.framework/Assets.car";
@@ -58,7 +60,7 @@ static uint64_t ql_kread64(uint64_t address) {
     return value;
 }
 
-static uint64_t ql_find_proc_by_pid(pid_t pid) {
+static uint64_t ql_proc_for_pid(pid_t pid) {
     uint64_t allproc = terminus_backend_allproc();
     uint64_t proc = allproc ? ql_kread64(allproc) : 0;
     for (int i = 0; ql_is_kernel_ptr(proc) && i < 4096; i++) {
@@ -72,24 +74,40 @@ static uint64_t ql_find_proc_by_pid(pid_t pid) {
     return 0;
 }
 
-static NSString *ql_txm_set_allows_invalid(pid_t pid, bool enable) {
-    uint64_t proc = ql_find_proc_by_pid(pid);
-    if (!ql_is_kernel_ptr(proc)) {
-        return [NSString stringWithFormat:@"txm: pid=%d proc=0x0 (not found)", pid];
+static uint64_t ql_proc_for_name(const char *name) {
+    if (!name || !name[0]) return 0;
+    uint64_t allproc = terminus_backend_allproc();
+    uint64_t proc = allproc ? ql_kread64(allproc) : 0;
+    for (int i = 0; ql_is_kernel_ptr(proc) && i < 4096; i++) {
+        char comm[17] = {0};
+        if (!ql_kread(proc + 0x55c, comm, sizeof(comm) - 1)) return 0;
+        if (strncmp(comm, name, sizeof(comm) - 1) == 0) return proc;
+        uint64_t next = ql_kread64(proc);
+        if (!ql_is_kernel_ptr(next) || next == proc) break;
+        proc = next;
     }
+    return 0;
+}
+
+static NSString *ql_txm_set_allows_invalid_for_proc(uint64_t proc, const char *label, bool enable) {
+    if (!ql_is_kernel_ptr(proc)) {
+        return [NSString stringWithFormat:@"txm: %s proc=0x0 (not found)", label];
+    }
+    uint32_t pid = 0;
+    (void)ql_kread(proc + 0x60, &pid, sizeof(pid));
     uint64_t task = proc + 0x768;
     uint64_t map = ql_kread64(task + 0x28);
     uint64_t pmap = ql_is_kernel_ptr(map) ? ql_kread64(map + 0x58) : 0;
     uint64_t txm = ql_is_kernel_ptr(pmap) ? ql_kread64(pmap + 0x88) : 0;
     if (!ql_is_kernel_ptr(map) || !ql_is_kernel_ptr(pmap) || !ql_is_kernel_ptr(txm)) {
-        return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx (bad chain)",
-                pid, (unsigned long long)proc, (unsigned long long)map,
+        return [NSString stringWithFormat:@"txm: %s pid=%u proc=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx (bad chain)",
+                label, pid, (unsigned long long)proc, (unsigned long long)map,
                 (unsigned long long)pmap, (unsigned long long)txm];
     }
     uint8_t before = 0;
     if (!ql_kread(txm + 0x30, &before, 1)) {
-        return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx read failed",
-                pid, (unsigned long long)proc, (unsigned long long)task,
+        return [NSString stringWithFormat:@"txm: %s pid=%u proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx read failed",
+                label, pid, (unsigned long long)proc, (unsigned long long)task,
                 (unsigned long long)map, (unsigned long long)pmap,
                 (unsigned long long)txm];
     }
@@ -98,16 +116,28 @@ static NSString *ql_txm_set_allows_invalid(pid_t pid, bool enable) {
         uint8_t one = 1;
         if (terminus_backend_write(txm + 0x30, &one, 1) != 0 ||
             !ql_kread(txm + 0x30, &after, 1)) {
-            return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx before=%u write failed",
-                    pid, (unsigned long long)proc, (unsigned long long)task,
+            return [NSString stringWithFormat:@"txm: %s pid=%u proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx before=%u write failed",
+                    label, pid, (unsigned long long)proc, (unsigned long long)task,
                     (unsigned long long)map, (unsigned long long)pmap,
                     (unsigned long long)txm, before];
         }
     }
-    return [NSString stringWithFormat:@"txm: pid=%d proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx before=%u after=%u",
-            pid, (unsigned long long)proc, (unsigned long long)task,
+    return [NSString stringWithFormat:@"txm: %s pid=%u proc=0x%llx task=0x%llx map=0x%llx pmap=0x%llx txm=0x%llx before=%u after=%u",
+            label, pid, (unsigned long long)proc, (unsigned long long)task,
             (unsigned long long)map, (unsigned long long)pmap,
             (unsigned long long)txm, before, after];
+}
+
+static NSString *ql_txm_set_allows_invalid(pid_t pid, bool enable) {
+    char label[32];
+    snprintf(label, sizeof(label), "pid=%d", pid);
+    return ql_txm_set_allows_invalid_for_proc(ql_proc_for_pid(pid), label, enable);
+}
+
+static NSString *ql_txm_set_allows_invalid_named(const char *name, bool enable) {
+    char label[64];
+    snprintf(label, sizeof(label), "%s", name ?: "(null)");
+    return ql_txm_set_allows_invalid_for_proc(ql_proc_for_name(name), label, enable);
 }
 
 static NSMutableDictionary *quickloader_string_values_dictionary(id raw) {
@@ -843,6 +873,44 @@ bool quickloader_run_js_string(NSString *jsCode) {
                                                          [enableValue toBool]);
             log_user("[JS] %s\n", result.UTF8String);
             return result;
+        };
+
+        context[@"txm_set_allows_invalid_name"] = ^NSString*(NSString *name, JSValue *enableValue) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"";
+            NSString *result = ql_txm_set_allows_invalid_named(name.UTF8String,
+                                                               [enableValue toBool]);
+            log_user("[JS] %s\n", result.UTF8String);
+            return result;
+        };
+
+        context[@"sbx_escape"] = ^NSNumber*(void) {
+            if (!quickloader_generation_is_active(runGeneration)) return @(NO);
+            escape_sbx_demo3();
+            int rc = check_sandbox_var_rw();
+            log_user("[JS] sbx_escape check=%d\n", rc);
+            return @(rc == 0);
+        };
+
+        context[@"cy_documents_path"] = ^NSString*(void) {
+            NSString *path = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+            return path ?: @"";
+        };
+
+        context[@"fs_copy"] = ^NSString*(NSString *src, NSString *dst) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"inactive";
+            if (![src isKindOfClass:NSString.class] || ![dst isKindOfClass:NSString.class] ||
+                src.length == 0 || dst.length == 0) return @"bad args";
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSError *err = nil;
+            [fm removeItemAtPath:dst error:nil];
+            [fm createDirectoryAtPath:[dst stringByDeletingLastPathComponent]
+              withIntermediateDirectories:YES
+                               attributes:nil
+                                    error:nil];
+            if (![fm copyItemAtPath:src toPath:dst error:&err]) {
+                return [NSString stringWithFormat:@"copy failed: %@", err.localizedDescription ?: @"?"];
+            }
+            return @"ok";
         };
 
         log_user("[JS Engine] Executing user script...\n");
