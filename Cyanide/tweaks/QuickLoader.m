@@ -951,6 +951,43 @@ bool quickloader_run_js_string(NSString *jsCode) {
             return result;
         };
 
+        // Generic remote helpers for debugging experiments:
+        //   r_dlsym_call("mmap", a0..a5) -> dlsym(RTLD_DEFAULT, name) in the
+        //   target and invoke it with up to 6 arguments.
+        //   r_call_addr(addr, a0..a5) -> invoke an arbitrary target user VA
+        //   with up to 6 arguments (non-shared-cache VAs are passed through
+        //   untranslated by RCDuoTranslateSharedCacheAddress).
+        context[@"r_dlsym_call"] = ^NSString*(void) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"0x0";
+            NSArray *args = [JSContext currentArguments];
+            if (args.count < 1) return @"0x0";
+            NSString *name = [args[0] toString];
+            if (![name isKindOfClass:NSString.class] || name.length == 0) return @"0x0";
+            uint64_t a[6] = {0};
+            for (NSUInteger i = 0; i < 6 && i + 1 < args.count; i++) {
+                a[i] = js_to_uint64(args[i + 1]);
+            }
+            uint64_t res = r_dlsym_call(R_TIMEOUT, name.UTF8String,
+                                        a[0], a[1], a[2], a[3], a[4], a[5], 0, 0);
+            return uint64_to_js(res);
+        };
+
+        context[@"r_call_addr"] = ^NSString*(void) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"0x0";
+            NSArray *args = [JSContext currentArguments];
+            if (args.count < 1) return @"0x0";
+            uint64_t addr = js_to_uint64(args[0]);
+            if (addr == 0) return @"0x0";
+            uint64_t a[6] = {0};
+            for (NSUInteger i = 0; i < 6 && i + 1 < args.count; i++) {
+                a[i] = js_to_uint64(args[i + 1]);
+            }
+            uint64_t res = do_remote_call_stable_addr(R_TIMEOUT, addr, "js-addr",
+                                                      a[0], a[1], a[2], a[3],
+                                                      a[4], a[5], 0, 0);
+            return uint64_to_js(res);
+        };
+
         context[@"sbx_escape"] = ^NSNumber*(void) {
             if (!quickloader_generation_is_active(runGeneration)) return @(NO);
             escape_sbx_demo3();
