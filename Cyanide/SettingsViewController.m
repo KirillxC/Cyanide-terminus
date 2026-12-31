@@ -23747,8 +23747,36 @@ static NSString * const kIconParametersOverridesKey = @"IconParametersOverrides"
 
 + (void)restoreOnLaunch
 {
-    // Persistence is handled by NSUserDefaults + files; ensure the directory exists.
     [self iconDirectory];
+    settings_unlock_filesystem_async(NO, ^(BOOL ok, NSString *message) {
+        if (ok) [self applySavedOverrides];
+    });
+}
+
++ (void)applySavedOverrides
+{
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSDictionary *ov = [d dictionaryForKey:kIconParametersOverridesKey] ?: @{};
+    NSMutableDictionary *iconData = [NSMutableDictionary dictionary];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (NSString *bid in ov) {
+        NSDictionary *entry = ov[bid];
+        NSString *file = entry[@"iconFile"];
+        if (file.length) {
+            NSData *data = [NSData dataWithContentsOfFile:file];
+            if (data) iconData[bid] = data;
+        }
+        NSString *name = entry[@"name"];
+        if (name.length) names[bid] = name;
+    }
+    if (iconData.count) {
+        themer_apply_data_in_session(iconData);
+    } else {
+        themer_restore_stock_in_session();
+    }
+    if (names.count) {
+        themer_apply_icon_names_in_session(names);
+    }
 }
 
 - (NSDictionary *)overrides
@@ -23773,6 +23801,7 @@ static NSString * const kIconParametersOverridesKey = @"IconParametersOverrides"
     ov[bundleID] = entry;
     [[NSUserDefaults standardUserDefaults] setObject:ov forKey:kIconParametersOverridesKey];
     [self reloadOverrides];
+    [self.class applySavedOverrides];
 }
 
 - (void)setOverrideIcon:(UIImage *)image forBundleID:(NSString *)bundleID
@@ -23790,6 +23819,7 @@ static NSString * const kIconParametersOverridesKey = @"IconParametersOverrides"
     ov[bundleID] = entry;
     [[NSUserDefaults standardUserDefaults] setObject:ov forKey:kIconParametersOverridesKey];
     [self reloadOverrides];
+    [self.class applySavedOverrides];
 }
 
 - (void)removeOverrideForBundleID:(NSString *)bundleID
@@ -23798,19 +23828,39 @@ static NSString * const kIconParametersOverridesKey = @"IconParametersOverrides"
     NSDictionary *entry = ov[bundleID];
     NSString *file = entry[@"iconFile"];
     if (file.length) [[NSFileManager defaultManager] removeItemAtPath:file error:nil];
+    NSString *originalName = [self originalNameForBundleID:bundleID];
     [ov removeObjectForKey:bundleID];
     [[NSUserDefaults standardUserDefaults] setObject:ov forKey:kIconParametersOverridesKey];
     [self reloadOverrides];
+    if (originalName.length) {
+        themer_apply_icon_names_in_session(@{ bundleID: originalName });
+    }
+    [self.class applySavedOverrides];
 }
 
 - (void)rollbackAll
 {
+    NSMutableDictionary *originalNames = [NSMutableDictionary dictionary];
     for (NSString *bid in self.overrides.allKeys) {
         NSString *file = self.overrides[bid][@"iconFile"];
         if (file.length) [[NSFileManager defaultManager] removeItemAtPath:file error:nil];
+        NSString *original = [self originalNameForBundleID:bid];
+        if (original.length) originalNames[bid] = original;
     }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kIconParametersOverridesKey];
     [self reloadOverrides];
+    if (originalNames.count) {
+        themer_apply_icon_names_in_session(originalNames);
+    }
+    [self.class applySavedOverrides];
+}
+
+- (NSString *)originalNameForBundleID:(NSString *)bundleID
+{
+    for (CYIconApp *app in self.apps) {
+        if ([app.bundleID isEqualToString:bundleID]) return app.name;
+    }
+    return nil;
 }
 
 - (NSString *)displayNameForApp:(CYIconApp *)app

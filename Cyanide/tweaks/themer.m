@@ -2699,3 +2699,50 @@ void themer_forget_remote_state(void)
     gThemerIconServicesProbeLogged = false;
     gThemerVisiblePolicyLogged = false;
 }
+
+bool themer_apply_icon_names_in_session(NSDictionary<NSString *, NSString *> *nameByBundle)
+{
+    if (nameByBundle.count == 0) return false;
+
+    uint64_t listViewCls = r_class("SBIconListView");
+    uint64_t iconViewCls = r_class("SBIconView");
+    if (!r_is_objc_ptr(listViewCls) || !r_is_objc_ptr(iconViewCls)) return false;
+
+    uint32_t prevSettle = r_settle_us(kThemerApplySettleUS);
+    enum { LV_CAP = 64, IV_CAP = 64 };
+    uint64_t lvs[LV_CAP], ivs[IV_CAP];
+    int nlv = sb_collect_views_in_windows_main(listViewCls, lvs, LV_CAP);
+    int applied = 0;
+    for (int l = 0; l < nlv; l++) {
+        int n = sb_collect_views_main(lvs[l], iconViewCls, ivs, IV_CAP);
+        for (int i = 0; i < n; i++) {
+            uint64_t v = ivs[i];
+            if (!r_is_objc_ptr(v)) continue;
+            char bundle[256] = {0};
+            if (!themer_read_bundle_for_iconview(v, bundle, sizeof(bundle)) || !bundle[0])
+                continue;
+            NSString *name = nameByBundle[@(bundle)];
+            if (!name.length) continue;
+
+            uint64_t icon = r_responds_main(v, "icon")
+                ? r_msg2_main(v, "icon", 0, 0, 0, 0) : 0;
+            uint64_t target = r_is_objc_ptr(icon) ? icon : v;
+            bool done = false;
+            if (r_responds(target, "setDisplayName:")) {
+                uint64_t ns = r_nsstr_retained(name.UTF8String);
+                if (ns) {
+                    r_msg2(target, "setDisplayName:", ns, 0, 0, 0);
+                    r_msg2(ns, "release", 0, 0, 0, 0);
+                    done = true;
+                }
+            }
+            if (r_responds(v, "_updateLabel"))
+                r_msg2(v, "_updateLabel", 0, 0, 0, 0);
+            if (r_responds(v, "updateLabel"))
+                r_msg2(v, "updateLabel", 0, 0, 0, 0);
+            if (done) applied++;
+        }
+    }
+    r_settle_us(prevSettle);
+    return applied > 0;
+}

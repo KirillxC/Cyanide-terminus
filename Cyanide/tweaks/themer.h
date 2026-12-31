@@ -30,6 +30,9 @@ bool themer_apply_in_session(const char *themePath);
 // settings_rc_lock with the SpringBoard RemoteCall session open.
 bool themer_apply_data_in_session(NSDictionary<NSString *, NSData *> *imageDataByBundle);
 
+// Apply per-app home-screen display-name overrides in the current SpringBoard session.
+bool themer_apply_icon_names_in_session(NSDictionary<NSString *, NSString *> *nameByBundle);
+
 // Repaint currently visible icon views from the in-session UIImage cache only.
 // This is for SpringBoard re-entry paths where views keep our overrideImage
 // pointer but their inner image contents/layer were reset.
