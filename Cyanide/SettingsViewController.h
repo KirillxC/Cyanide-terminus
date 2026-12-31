@@ -416,6 +416,7 @@ NSSet<NSString *> *settings_running_process_names(void);
 NSSet<NSString *> *settings_active_process_names(void);
 // The cache cleaner screen.
 UIViewController *settings_make_cleaner_viewer(void);
+void settings_icon_parameters_restore_on_launch(void);
 // System-wide Location Services: desired 1 = on, 0 = off, -1 = toggle.
 // The result is posted as soon as it is confirmed; `completion` (optional)
 // runs on the main queue after cleanup, with how long ago that was.

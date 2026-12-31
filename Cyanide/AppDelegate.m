@@ -68,6 +68,7 @@ static dispatch_source_t g_sigterm_source;
     cyanide_launch_trace("didFinishLaunching: entry");
     [self logBootIdentity];
     settings_register_defaults();
+    settings_icon_parameters_restore_on_launch();
     darksword_layout_prepare_device_info();   // UIKit, so here on main
     log_set_verbose(YES);
     // The switch rows are built lazily with the Settings tab, so read this

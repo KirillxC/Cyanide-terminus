@@ -69,6 +69,7 @@
 #import "CarrierAliasViewController.h"
 #import "CylinderEffectsViewController.h"
 #import "AppPickerViewController.h"
+#import "FBAppContainers.h"
 #import "tweaks/hide_home_bar.h"
 #import "tweaks/QuickLoader.h"
 #import "tweaks/RepoTweaks.h"
@@ -16007,6 +16008,24 @@ BOOL settings_root_remove_xattr(NSString *path, const char *name, NSString **err
 
 @end
 
+@interface IconParametersViewController : UITableViewController <UISearchResultsUpdating, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@property (nonatomic, copy) NSArray *apps;
+@property (nonatomic, copy) NSArray *rows;
+@property (nonatomic, strong) UISearchController *search;
+@property (nonatomic, copy) NSString *pendingBundleID;
+@property (nonatomic, copy) NSDictionary *overridesCache;
++ (NSString *)overridesKey;
++ (NSURL *)iconDirectory;
++ (void)restoreOnLaunch;
+- (NSDictionary *)overrides;
+- (void)reloadOverrides;
+- (void)setOverrideName:(NSString *)name forBundleID:(NSString *)bundleID;
+- (void)setOverrideIcon:(UIImage *)image forBundleID:(NSString *)bundleID;
+- (void)removeOverrideForBundleID:(NSString *)bundleID;
+- (void)rollbackAll;
+- (void)loadApps;
+@end
+
 @implementation SettingsViewController
 
 // Init-watchdog wedge (RemoteCall.m): an injection deadlocked uninterruptibly
@@ -18268,6 +18287,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         @{ @"title": @"Watch Pairing",     @"icon": @"applewatch.radiowaves.left.and.right", @"color": [UIColor systemPurpleColor], @"section": @(SectionNanoRegistry) },
         @{ @"title": @"Call Recording Sound", @"icon": @"speaker.slash.fill",               @"color": [UIColor systemRedColor],    @"section": @(SectionCallRecordingSound) },
         @{ @"title": @"Hide Home Bar",      @"icon": @"line.3.horizontal",                   @"color": [UIColor systemGrayColor],   @"section": @(SectionHideHomeBar) },
+        @{ @"title": @"Icon Parameters",    @"icon": @"app.badge.fill",                      @"color": [UIColor systemBlueColor],   @"section": @(-1), @"custom": @"iconparams" },
     ];
     if (!file_access_applies()) return rows;   // settings that only iOS 27 is known to read
     return [rows arrayByAddingObjectsFromArray:@[
@@ -22885,6 +22905,12 @@ void cyanide_present_contact(UIViewController *host)
                     [self.navigationController pushViewController:fb animated:YES];
                     return;
                 }
+                if ([bundle[@"custom"] isEqualToString:@"iconparams"]) {
+                    IconParametersViewController *vc = [[IconParametersViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+                    vc.title = @"Icon Parameters";
+                    [self.navigationController pushViewController:vc animated:YES];
+                    return;
+                }
                 NSInteger underlying = [bundle[@"section"] integerValue];
                 NSString *pushTitle = bundle[@"title"];
                 SettingsViewController *detail = [[SettingsViewController alloc] initWithUnderlyingSection:underlying
@@ -23691,3 +23717,359 @@ void cyanide_present_contact(UIViewController *host)
 }
 
 @end
+
+#pragma mark - Icon Parameters
+
+static NSString * const kIconParametersOverridesKey = @"IconParametersOverrides";
+
+@interface CYIconApp : NSObject
+@property (nonatomic, copy) NSString *bundleID;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, strong, nullable) UIImage *icon;
+@property (nonatomic) BOOL systemApp;
+@end
+
+@implementation CYIconApp
+@end
+
+@implementation IconParametersViewController
+
++ (NSString *)overridesKey { return kIconParametersOverridesKey; }
+
++ (NSURL *)iconDirectory
+{
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *dir = [docs URLByAppendingPathComponent:@"IconParameters"];
+    [fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
++ (void)restoreOnLaunch
+{
+    // Persistence is handled by NSUserDefaults + files; ensure the directory exists.
+    [self iconDirectory];
+}
+
+- (NSDictionary *)overrides
+{
+    if (!self.overridesCache) {
+        self.overridesCache = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kIconParametersOverridesKey] ?: @{};
+    }
+    return self.overridesCache;
+}
+
+- (void)reloadOverrides
+{
+    self.overridesCache = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kIconParametersOverridesKey] ?: @{};
+    [self.tableView reloadData];
+}
+
+- (void)setOverrideName:(NSString *)name forBundleID:(NSString *)bundleID
+{
+    NSMutableDictionary *ov = [self.overrides mutableCopy];
+    NSMutableDictionary *entry = [ov[bundleID] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (name.length) entry[@"name"] = name; else [entry removeObjectForKey:@"name"];
+    ov[bundleID] = entry;
+    [[NSUserDefaults standardUserDefaults] setObject:ov forKey:kIconParametersOverridesKey];
+    [self reloadOverrides];
+}
+
+- (void)setOverrideIcon:(UIImage *)image forBundleID:(NSString *)bundleID
+{
+    if (!image) return;
+    NSData *png = UIImagePNGRepresentation(image);
+    if (!png) return;
+    NSURL *dir = [self.class iconDirectory];
+    NSString *fileName = [bundleID stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    NSURL *fileURL = [dir URLByAppendingPathComponent:[fileName stringByAppendingString:@".png"]];
+    [png writeToURL:fileURL atomically:YES];
+    NSMutableDictionary *ov = [self.overrides mutableCopy];
+    NSMutableDictionary *entry = [ov[bundleID] mutableCopy] ?: [NSMutableDictionary dictionary];
+    entry[@"iconFile"] = fileURL.path;
+    ov[bundleID] = entry;
+    [[NSUserDefaults standardUserDefaults] setObject:ov forKey:kIconParametersOverridesKey];
+    [self reloadOverrides];
+}
+
+- (void)removeOverrideForBundleID:(NSString *)bundleID
+{
+    NSMutableDictionary *ov = [self.overrides mutableCopy];
+    NSDictionary *entry = ov[bundleID];
+    NSString *file = entry[@"iconFile"];
+    if (file.length) [[NSFileManager defaultManager] removeItemAtPath:file error:nil];
+    [ov removeObjectForKey:bundleID];
+    [[NSUserDefaults standardUserDefaults] setObject:ov forKey:kIconParametersOverridesKey];
+    [self reloadOverrides];
+}
+
+- (void)rollbackAll
+{
+    for (NSString *bid in self.overrides.allKeys) {
+        NSString *file = self.overrides[bid][@"iconFile"];
+        if (file.length) [[NSFileManager defaultManager] removeItemAtPath:file error:nil];
+    }
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kIconParametersOverridesKey];
+    [self reloadOverrides];
+}
+
+- (NSString *)displayNameForApp:(CYIconApp *)app
+{
+    NSString *n = self.overrides[app.bundleID][@"name"];
+    return n.length ? n : app.name;
+}
+
+- (UIImage *)displayIconForApp:(CYIconApp *)app
+{
+    NSString *file = self.overrides[app.bundleID][@"iconFile"];
+    if (file.length) {
+        UIImage *img = [UIImage imageWithContentsOfFile:file];
+        if (img) return img;
+    }
+    return app.icon;
+}
+
+- (BOOL)hasOverrideForBundleID:(NSString *)bundleID
+{
+    return self.overrides[bundleID] != nil;
+}
+
+#pragma mark Loading
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.title = @"Icon Parameters";
+    self.apps = @[];
+    self.rows = @[@[], @[]];
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"iconapp"];
+    self.search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.search.searchResultsUpdater = self;
+    self.search.obscuresBackgroundDuringPresentation = NO;
+    self.search.searchBar.placeholder = @"Search apps";
+    self.navigationItem.searchController = self.search;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+
+    // Rollback button at top.
+    UIButton *rollback = [UIButton buttonWithType:UIButtonTypeSystem];
+    [rollback setTitle:@"Rollback changes" forState:UIControlStateNormal];
+    rollback.tintColor = UIColor.systemRedColor;
+    rollback.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [rollback addTarget:self action:@selector(confirmRollback) forControlEvents:UIControlEventTouchUpInside];
+    rollback.frame = CGRectMake(0, 0, self.view.bounds.size.width, 44);
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 52)];
+    rollback.frame = CGRectMake(16, 4, self.view.bounds.size.width - 32, 44);
+    [header addSubview:rollback];
+    self.tableView.tableHeaderView = header;
+
+    [self rebuildRows];
+    [self ensureAccessAllowingFullExploit:NO];
+}
+
+- (void)ensureAccessAllowingFullExploit:(BOOL)allowFullExploit
+{
+    if (settings_filesystem_access_available()) {
+        [self loadApps];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    settings_unlock_filesystem_async(allowFullExploit, ^(BOOL ok, NSString *message) {
+        typeof(self) me = weakSelf;
+        if (!me) return;
+        if (ok) { [me loadApps]; return; }
+        BOOL needsFullRun = [message isEqualToString:kSettingsFullExploitRequiredMessage];
+        NSString *problem = needsFullRun ? kSettingsNoKernelAccessHint : (message ?: @"The app list isn't available.");
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Access" message:problem preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [me presentViewController:ac animated:YES completion:nil];
+    });
+}
+
+- (void)loadApps
+{
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableDictionary<NSString *, CYIconApp *> *byID = [NSMutableDictionary dictionary];
+        NSArray<FBAppContainer *> *found = fb_app_data_containers();
+        if (!found.count) found = fb_home_screen_apps();
+        for (FBAppContainer *c in found) {
+            if (!c.identifier.length || byID[c.identifier]) continue;
+            CYIconApp *app = [CYIconApp new];
+            app.bundleID = c.identifier;
+            app.name = c.displayName.length ? c.displayName : c.identifier;
+            app.icon = c.icon;
+            app.systemApp = c.systemApp;
+            byID[c.identifier] = app;
+        }
+        NSArray<CYIconApp *> *sorted = [byID.allValues sortedArrayUsingComparator:^NSComparisonResult(CYIconApp *a, CYIconApp *b) {
+            NSComparisonResult r = [a.name localizedCaseInsensitiveCompare:b.name];
+            return r != NSOrderedSame ? r : [a.bundleID compare:b.bundleID];
+        }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) me = weakSelf;
+            if (!me) return;
+            me.apps = sorted;
+            [me rebuildRows];
+        });
+    });
+}
+
+- (void)rebuildRows
+{
+    NSString *query = [self.search.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    BOOL (^matches)(NSString *, NSString *) = ^BOOL(NSString *name, NSString *bundleID) {
+        if (!query.length) return YES;
+        return [name localizedCaseInsensitiveContainsString:query] ||
+               [bundleID localizedCaseInsensitiveContainsString:query];
+    };
+    NSMutableArray<CYIconApp *> *user = [NSMutableArray array];
+    NSMutableArray<CYIconApp *> *system = [NSMutableArray array];
+    for (CYIconApp *app in self.apps) {
+        NSString *name = [self displayNameForApp:app];
+        if (!matches(name, app.bundleID)) continue;
+        [(app.systemApp ? system : user) addObject:app];
+    }
+    self.rows = @[user, system];
+    [self.tableView reloadData];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController
+{
+    [self rebuildRows];
+}
+
+#pragma mark Table
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
+{
+    return 2;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+    return (NSInteger)((NSArray *)self.rows[section]).count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
+{
+    if (((NSArray *)self.rows[section]).count == 0) return nil;
+    return section == 0 ? @"Apps" : @"System apps";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"iconapp" forIndexPath:indexPath];
+    CYIconApp *app = self.rows[indexPath.section][indexPath.row];
+    UIListContentConfiguration *config = [UIListContentConfiguration subtitleCellConfiguration];
+    config.text = [self displayNameForApp:app];
+    config.secondaryText = app.bundleID;
+    config.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    config.image = [self displayIconForApp:app] ?: [UIImage systemImageNamed:@"app"];
+    config.imageProperties.maximumSize = CGSizeMake(32, 32);
+    config.imageProperties.cornerRadius = 7;
+    cell.contentConfiguration = config;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    CYIconApp *app = self.rows[indexPath.section][indexPath.row];
+    [self showEditorForApp:app];
+}
+
+#pragma mark Editor
+
+- (void)showEditorForApp:(CYIconApp *)app
+{
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:[self displayNameForApp:app]
+                                                               message:app.bundleID
+                                                        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"Edit Name" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+        [weakSelf editNameForApp:app];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Edit Icon" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+        [weakSelf pickIconForApp:app];
+    }]];
+    if ([self hasOverrideForBundleID:app.bundleID]) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"Reset to Original" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *_) {
+            [weakSelf removeOverrideForBundleID:app.bundleID];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    if (ac.popoverPresentationController) {
+        ac.popoverPresentationController.sourceView = self.view;
+        ac.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width/2, self.view.bounds.size.height/2, 0, 0);
+    }
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)editNameForApp:(CYIconApp *)app
+{
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Edit Name"
+                                                               message:app.bundleID
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = [self displayNameForApp:app];
+        field.placeholder = @"Display name";
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) weakSelf = self;
+    __weak UIAlertController *weakAlert = ac;
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+        NSString *text = weakAlert.textFields.firstObject.text;
+        [weakSelf setOverrideName:text forBundleID:app.bundleID];
+    }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)pickIconForApp:(CYIconApp *)app
+{
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) return;
+    UIImagePickerController *picker = [UIImagePickerController new];
+    picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
+    picker.delegate = self;
+    self.pendingBundleID = app.bundleID;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info
+{
+    UIImage *img = info[UIImagePickerControllerOriginalImage];
+    NSString *bid = self.pendingBundleID;
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (img && bid) [self setOverrideIcon:img forBundleID:bid];
+    }];
+    self.pendingBundleID = nil;
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker
+{
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    self.pendingBundleID = nil;
+}
+
+#pragma mark Rollback
+
+- (void)confirmRollback
+{
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Rollback changes?"
+                                                               message:@"This restores original names and icons for all apps."
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"Rollback" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *_) {
+        [weakSelf rollbackAll];
+    }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+@end
+
+void settings_icon_parameters_restore_on_launch(void)
+{
+    [IconParametersViewController restoreOnLaunch];
+}
