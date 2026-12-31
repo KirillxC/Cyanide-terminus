@@ -13595,8 +13595,9 @@ BOOL krw_duo_kcall_probe(int mode, krw_log_block_t logger, NSError **error) {
         goto cleanup;
     }
     RCLog(logger,
-        @"RC DUO KCALL saved state=0x%016llx pc=0x%016llx lr=0x%016llx sp=0x%016llx cpsr=0x%08x x16=0x%016llx x17=0x%016llx jop=0x%016llx",
+        @"RC DUO KCALL saved state=0x%016llx raw=0x%016llx pc=0x%016llx lr=0x%016llx sp=0x%016llx cpsr=0x%08x x16=0x%016llx x17=0x%016llx jop=0x%016llx",
         (unsigned long long)savedStateAddress,
+        (unsigned long long)savedStateRaw,
         (unsigned long long)savedTail.pc, (unsigned long long)savedTail.lr,
         (unsigned long long)savedTail.sp, savedTail.cpsr,
         (unsigned long long)savedX16, (unsigned long long)savedX17,
