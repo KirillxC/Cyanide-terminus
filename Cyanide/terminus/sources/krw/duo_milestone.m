@@ -13607,7 +13607,7 @@ BOOL krw_duo_kcall_probe(int mode, krw_log_block_t logger, NSError **error) {
         goto cleanup;
     }
     RCDuoJOPHashInputs originalInputs = {
-        .savedState = savedStateRaw ? savedStateRaw : savedStateAddress,
+        .savedState = savedStateAddress,
         .pc = savedTail.pc,
         .cpsr = savedTail.cpsr,
         .lr = savedTail.lr,
