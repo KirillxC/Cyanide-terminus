@@ -9791,8 +9791,7 @@ static BOOL RCDuoTranslateSharedCacheAddress(
     uint32_t targetSlide = signer->targetSharedCacheSlide;
     if (!canonical || localSlide == UINT32_MAX ||
         targetSlide == UINT32_MAX ||
-        (localSlide & 0x3fff) != 0 || (targetSlide & 0x3fff) != 0 ||
-        canonical < localSlide) {
+        (localSlide & 0x3fff) != 0 || (targetSlide & 0x3fff) != 0) {
         if (error) *error = RCError(164, [NSString stringWithFormat:
             @"invalid shared-cache mapping for %@", label]);
         return NO;
@@ -9803,10 +9802,21 @@ static BOOL RCDuoTranslateSharedCacheAddress(
                 (const void *)(uintptr_t)canonical, &imageSlide) ||
             imageSlide < 0 || (uint64_t)imageSlide > UINT32_MAX ||
             (uint32_t)imageSlide != localSlide) {
-            if (error) *error = RCError(164, [NSString stringWithFormat:
-                @"%@ was not in the expected local shared cache", label]);
-            return NO;
+            /*
+             * Not an address in the peer's shared cache. Call-address can
+             * also target a freshly mapped user page (for example an
+             * XNU_USER_DEBUG page in the same VA range as the target's
+             * mmap). Such an address is already in the target's address
+             * space and must not be slide-translated.
+             */
+            *targetAddress = canonical;
+            return YES;
         }
+    }
+    if (canonical < localSlide) {
+        if (error) *error = RCError(164, [NSString stringWithFormat:
+            @"invalid shared-cache mapping for %@", label]);
+        return NO;
     }
     uint64_t translated = canonical - localSlide + targetSlide;
     if (!translated || translated > kDuoUserVAMask) {

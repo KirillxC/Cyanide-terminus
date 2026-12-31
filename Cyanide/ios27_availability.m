@@ -80,7 +80,6 @@ NSString *ios27_unavailable_key(NSString *enabledKey)
                 kSettingsSnowBoardLiteEnabled,
                 kSettingsLiveWPEnabled,
                 kSettingsStageStripEnabled,
-                kSettingsQuickLoaderEnabled,
                 kSettingsRepoTweaksEnabled,
             ]) map[key] = kLive;
         }

@@ -1,0 +1,38 @@
+name: Build Cyanide (unsigned IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ql-krw-bridge
+      - beta9-ql-krw-bridge
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x ./build.sh ./scripts/build.sh
+          ./build.sh
+
+      - name: List build output
+        run: ls -lh build/
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-unsigned-ipa
+          path: |
+            build/Cyanide-*.ipa
+            build/Cyanide.ipa
+          if-no-files-found: error
