@@ -83,6 +83,12 @@ FOUNDATION_EXPORT BOOL krw_duo_worker_io_quarantined(void);
 FOUNDATION_EXPORT BOOL krw_duo_pac_signer_probe(
     krw_log_block_t _Nullable logger, NSError **error);
 
+/// Kernel-mode saved-state kexec/kcall probe for the exact 24A446 A15 build.
+/// mode 0 = JOP-hash preflight only; mode 1 = user-mode saved-state redirect;
+/// mode 2 = EL1 eret into ml_sign_thread_state and return via exception_return.
+FOUNDATION_EXPORT BOOL krw_duo_kcall_probe(
+    int mode, krw_log_block_t _Nullable logger, NSError **error);
+
 /// Discovers the exact live proc signal-action layout using two temporary
 /// handlers in this process, verifies the pointer-auth storage convention,
 /// and performs only a permission check against SpringBoard.

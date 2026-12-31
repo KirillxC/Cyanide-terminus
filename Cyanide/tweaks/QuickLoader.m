@@ -9,6 +9,7 @@
 #import "remote_objc.h"
 #import "../TaskRop/RemoteCall.h"
 #import "../kexploit/terminus_backend.h"
+#import "../terminus/sources/krw/duo_milestone.h"
 #import "../kexploit/terminus_sbx.h"
 #import "../utils/sandbox.h"
 #import "../SettingsViewController.h"
@@ -186,6 +187,18 @@ static NSString *ql_krw_write8_ane(uint64_t address, uint8_t byte) {
             (unsigned long long)address, (unsigned long long)aligned,
             (unsigned long long)old, (unsigned long long)value, rc, rr,
             (unsigned long long)back];
+}
+
+static NSString *ql_kcall_probe(int mode) {
+    NSMutableString *lines = [NSMutableString string];
+    NSError *err = nil;
+    BOOL ok = krw_duo_kcall_probe(mode, ^(NSString *line) {
+        [lines appendFormat:@"%@\n", line ?: @""];
+    }, &err);
+    return [NSString stringWithFormat:@"ok=%d err=%@\n%@",
+            ok ? 1 : 0,
+            err ? (err.localizedDescription ?: @"(error)") : @"(null)",
+            lines];
 }
 
 static NSMutableDictionary *quickloader_string_values_dictionary(id raw) {
@@ -918,6 +931,13 @@ bool quickloader_run_js_string(NSString *jsCode) {
             if (!quickloader_generation_is_active(runGeneration)) return @"";
             NSString *result = ql_txm_set_allows_invalid_named(name.UTF8String,
                                                                [enableValue toBool]);
+            log_user("[JS] %s\n", result.UTF8String);
+            return result;
+        };
+
+        context[@"kcall_probe"] = ^NSString*(JSValue *modeValue) {
+            if (!quickloader_generation_is_active(runGeneration)) return @"inactive";
+            NSString *result = ql_kcall_probe([modeValue toInt32]);
             log_user("[JS] %s\n", result.UTF8String);
             return result;
         };
